@@ -1,0 +1,4 @@
+<key>LSUIElement</key><true/>
+<key>NSLocalNetworkUsageDescription</key>
+<string>发现局域网中的服务，并向同一网络的设备提供导航首页。</string>
+<key>NSBonjourServices</key><array><string>_services._dns-sd._udp</string></array>

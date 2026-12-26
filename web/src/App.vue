@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { ref, onUnmounted } from 'vue'
+import ServiceIcon from './ServiceIcon.vue'
+
+interface Service {
+  name: string
+  kind: string
+  host: string
+  addresses: string[]
+  port: number
+  txt: string[]
+  url: string | null
+}
+interface Snapshot { services: Record<string, Service>, error: boolean }
+
+const services = ref<[string,Service][]>([])
+const expanded = ref(new Set<string>())
+const status = ref('正在连接…')
+const stream = new EventSource('/events')
+stream.onmessage = ({ data }) => {
+  const snapshot: Snapshot = JSON.parse(data)
+  services.value = Object.entries(snapshot.services).sort(([,a],[,b]) =>
+    Number(!!b.url) - Number(!!a.url) || a.name.localeCompare(b.name, 'zh-CN'))
+  for (const id of expanded.value) if (!Object.hasOwn(snapshot.services, id)) expanded.value.delete(id)
+  status.value = snapshot.error ? '发现异常，正在重试' : ''
+}
+stream.onerror = () => { status.value = '连接中断，正在重连' }
+onUnmounted(() => stream.close())
+
+function toggle(id: string) {
+  if (expanded.value.has(id)) expanded.value.delete(id)
+  else expanded.value.add(id)
+}
+</script>
+
+<template>
+  <header>
+    <h1><svg viewBox="0 0 40 36" aria-hidden="true">
+      <path d="M6 28 20 9 34 28" stroke-width="3"/>
+      <circle cx="20" cy="9" r="6"/><circle cx="6" cy="28" r="5"/><circle cx="34" cy="28" r="5"/>
+    </svg>局域网服务</h1>
+    <span role="status" :class="{ pending: status }">{{ status || services.length + ' 个服务' }}</span>
+  </header>
+  <section aria-label="服务列表">
+    <div class="grid labels"><span>服务名称</span><span>服务类型</span><span>IP 地址</span><span>端口</span></div>
+    <article v-for="[id, service] in services" :key="id">
+      <div class="grid row" @click="toggle(id)">
+        <strong><ServiceIcon :kind="service.kind"/><bdi>{{ service.name }}</bdi></strong>
+        <code class="kind">{{ service.kind }}</code>
+        <code class="ip">{{ service.addresses[0] || '—' }}</code>
+        <code class="port">{{ service.port }}</code>
+        <a v-if="service.url" :href="service.url" :title="service.url" target="_blank" rel="noopener noreferrer" @click.stop>打开
+          <svg viewBox="0 0 20 20"><path d="M4 16 16 4M5 4h11v11"/></svg>
+        </a>
+        <button :aria-label="service.name + ' 详情'" :aria-expanded="expanded.has(id)" @click.stop="toggle(id)">
+          <svg viewBox="0 0 20 20"><path d="m4 7 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <dl v-if="expanded.has(id)">
+        <dt>主机名</dt><dd>{{ service.host }}</dd>
+        <dt>IP 地址</dt><dd>{{ service.addresses.join(' · ') }}</dd>
+        <dt>TXT</dt><dd><div v-for="(txt,i) in service.txt" :key="i">{{ txt }}</div>{{ service.txt.length ? '' : '—' }}</dd>
+      </dl>
+    </article>
+    <div v-if="!services.length" class="empty">
+      <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="19"/><circle cx="24" cy="24" r="11"/><path d="M24 24 38 10"/><circle cx="24" cy="24" r="2"/></svg>
+      {{ status || '暂未发现局域网服务' }}
+    </div>
+  </section>
+</template>
