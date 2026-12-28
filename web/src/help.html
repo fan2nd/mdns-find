@@ -14,20 +14,22 @@
 <h1>应用接入规则</h1>
 <p>在运行 MdnsFind 的机器上发布一个独立的 <code>.local</code> 主机名。通过校验后，局域网用户可以直接用该域名访问网页，无需输入端口。</p>
 <h2>01　发布 mDNS 服务</h2>
-<p>以下是一个示例。应用从实际监听器读取端口，从可用局域网接口获取地址。服务实例名用于列表展示，浏览器使用 SRV 记录中的目标主机名。</p>
+<p><strong>每个应用实例只为同一个 Web 入口发布一条 DNS-SD 服务公告。</strong>使用应用专属的 TCP 服务类型和稳定的主机名，通过 TXT 声明网页入口。不要为同一入口再发布 <code>_http._tcp.local.</code>，否则导航页会显示两行。</p>
 <pre>实例名       Example
 服务类型     _example._tcp.local.
 SRV 目标     example.local.
 SRV 端口     应用当前监听端口
-A / AAAA     本机可用的局域网地址
+A / AAAA     应用实际监听的局域网地址
 TXT          scheme=http
-TXT          path=/ui/</pre>
-<p>用户打开 <code>http://example.local/</code> 时请求原样到达后端的 <code>/</code>。列表里的“打开”使用 <code>http://example.local/ui/</code>。根路径也应由应用自行处理。</p>
+TXT          path=/</pre>
+<p>实例名 <code>Example</code> 用于列表展示。浏览器访问 <code>http://example.local/</code>，MdnsFind 根据 SRV 目标自动绑定域名，系统主机名（如 <code>macmini.local</code>）保留给导航页。</p>
 <ul>
-<li>使用标准 <code>_http._tcp.local.</code> 或自定义 TCP 类型并声明 <code>scheme=http</code>。标准类型优先。<code>path</code> 可选，须为站内路径，默认 <code>/</code>。</li>
-<li>每个应用使用独立、稳定的域名，避开系统主机名和其他实例。发布方负责名称探测、冲突处理、重新公告和退出撤销。端口改变时同步更新 SRV。</li>
-<li>只声明 <code>path</code> 的旧服务、HTTPS 服务及其他设备的网页仍按原规则直连。MdnsFind 不替应用发布域名，也不转发 443 上的请求。</li>
+<li>服务类型采用 <code>_应用标识._tcp.local.</code>，例如 <code>_example._tcp.local.</code>。主机名不要附加每次启动都变化的 UUID。多实例使用各自稳定且唯一的名称。</li>
+<li>TXT 分别填写 <code>scheme=http</code> 和 <code>path=/</code>。若入口在子目录，可改为 <code>path=/ui/</code>。该路径只影响导航链接，代理原样转发请求，根路径仍由应用处理。</li>
+<li>监听成功后读取实际端口并发布。仅监听 IPv4 时只发布 A 记录，查询缺失的 AAAA 时应返回 NSEC 否定应答，避免客户端等待超时。不要为缩短等待而公告不可用的 IPv6 地址。</li>
+<li>发布方负责名称探测和冲突处理。端口变化时更新 SRV，退出时撤销公告，重启后按实际监听状态重新发布。</li>
 </ul>
+<p><strong>兼容性</strong>　MdnsFind 仍识别标准 <code>_http._tcp.local.</code> 服务。迁移前请检查是否有客户端只浏览该类型，移除标准公告后它们将无法发现此应用。只声明 <code>path</code> 的旧自定义服务、HTTPS 服务及其他设备的网页仍按原规则直连。MdnsFind 不替应用发布域名，也不代理 443 上的请求。</p>
 <h2>02　准备 HTTP 与 WebSocket</h2>
 <p>应用须监听非回环局域网地址。不能使用 MdnsFind 占用的 80 或 443。域名解析、监听进程和实际接收连接的进程必须一致。使用可信隔离网络，自动绑定不提供登录认证。</p>
 <ul>
