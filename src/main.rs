@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod discovery;
+mod proxy;
 #[cfg(target_os = "macos")]
 mod resident;
 mod tls;
@@ -20,7 +21,7 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use std::{convert::Infallible, path::PathBuf, time::Duration};
-use tokio::{net::TcpListener, sync::watch};
+use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 
@@ -36,8 +37,12 @@ fn config_dir() -> Result<PathBuf> {
     Ok(dir.join("config"))
 }
 
-fn page(rx: watch::Receiver<String>) -> Router {
+fn page(rx: proxy::Routes) -> Router {
     Router::new()
+        .route(
+            "/help",
+            get(|| async { Html(include_str!("../web/src/help.html")) }),
+        )
         .route(
             "/",
             get(|| async { Html(include_str!("../web/dist/index.html")) }),
@@ -74,7 +79,7 @@ fn page(rx: watch::Receiver<String>) -> Router {
             get(move || async move {
                 Sse::new(
                     WatchStream::new(rx)
-                        .map(|json| Ok::<_, Infallible>(Event::default().data(json))),
+                        .map(|json| Ok::<_, Infallible>(Event::default().data(&json.json))),
                 )
                 .keep_alive(KeepAlive::default())
             }),
@@ -107,10 +112,12 @@ async fn start() -> Result<tokio::task::JoinHandle<std::io::Result<()>>> {
         .context("无法监听 HTTPS 443")?;
     let dir = config_dir()?;
     let acceptor = tls::prepare(&dir).with_context(|| format!("加载证书失败 {}", dir.display()))?;
-    let app = page(discovery::start());
+    let routes = proxy::start(discovery::start()).await?;
+    let app = page(routes.clone());
+    let gateway = proxy::http(app.clone(), routes);
     Ok(tokio::spawn(async move {
         tokio::select! {
-            result=axum::serve(http,app.clone())=>result,
+            result=axum::serve(http,gateway)=>result,
             result=https(secure,acceptor,app)=>result,
         }
     }))

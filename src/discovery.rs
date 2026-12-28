@@ -12,34 +12,56 @@ use url::Url;
 
 const META: &str = "_services._dns-sd._udp.local.";
 
-#[derive(Serialize, PartialEq)]
-struct Service {
+#[derive(Clone, Serialize, PartialEq)]
+pub(crate) struct Service {
     name: String,
+    pub(crate) host: String,
     kind: String,
-    host: String,
-    addresses: Vec<IpAddr>,
-    port: u16,
+    pub(crate) addresses: Vec<IpAddr>,
+    pub(crate) port: u16,
     txt: Vec<String>,
-    url: Option<String>,
+    pub(crate) url: Option<String>,
+    #[serde(skip)]
+    pub(crate) explicit_http: bool,
+    pub(crate) proxy: Option<&'static str>,
 }
 
-fn link(kind: &str, host: &str, port: u16, path: &str) -> Option<String> {
-    let scheme = match kind {
-        "_https._tcp" => "https",
-        "_http._tcp" | "_vault._tcp" | "_labelprinter._tcp" => "http",
-        _ => return None,
-    };
-    if port == 0 || host.is_empty() {
+fn web_scheme(kind: &str, scheme: Option<&str>, has_path: bool) -> Option<&'static str> {
+    match kind {
+        "_https._tcp" => Some("https"),
+        "_http._tcp" => Some("http"),
+        _ => match scheme {
+            Some(value) if value.eq_ignore_ascii_case("https") => Some("https"),
+            Some(value) if value.eq_ignore_ascii_case("http") => Some("http"),
+            None if has_path => Some("http"),
+            _ => None,
+        },
+    }
+}
+
+fn link(kind: &str, info: &ResolvedService, addresses: &[IpAddr]) -> Option<String> {
+    let path = info.get_property_val_str("path").filter(|p| {
+        p.starts_with('/')
+            && !p.starts_with("//")
+            && !p.contains('\\')
+            && !p.chars().any(char::is_control)
+    });
+    let scheme = web_scheme(kind, info.get_property_val_str("scheme"), path.is_some())?;
+    let ip = addresses
+        .first()
+        .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())?;
+    if info.port == 0 {
         return None;
     }
     let mut url = Url::parse(&format!("{scheme}://localhost/")).ok()?;
-    url.set_host(Some(host)).ok()?;
-    url.set_port(Some(port)).ok()?;
-    if path.starts_with('/')
-        && !path.starts_with("//")
-        && !path.contains('\\')
-        && !path.chars().any(char::is_control)
-    {
+    // HTTP can use IPv4 without a .local resolver. HTTPS needs the advertised certificate name.
+    if scheme == "http" && ip.is_ipv4() {
+        url.set_ip_host(*ip).ok()?;
+    } else {
+        url.set_host(Some(info.host.trim_end_matches('.'))).ok()?;
+    }
+    url.set_port(Some(info.port)).ok()?;
+    if let Some(path) = path {
         let target = url.join(path).ok()?;
         if target.origin() == url.origin() {
             url = target;
@@ -62,27 +84,9 @@ impl From<ResolvedService> for Service {
         let mut addresses: Vec<_> = unique.into_iter().collect();
         addresses.sort_by_key(|ip| (ip.is_loopback() || ip.is_unspecified(), ip.is_ipv6()));
         let host = info.host.trim_end_matches('.').to_string();
-        let mut target = host.clone();
-        // HTTP works even on clients without a .local resolver. Keep DNS for HTTPS certificate matching.
-        if kind != "_https._tcp"
-            && let Some(ip) = addresses
-                .first()
-                .filter(|ip| ip.is_ipv4() && !ip.is_loopback() && !ip.is_unspecified())
-        {
-            target = ip.to_string();
-        }
-        let url = addresses
-            .iter()
-            .any(|ip| !ip.is_loopback() && !ip.is_unspecified())
-            .then(|| {
-                link(
-                    &kind,
-                    &target,
-                    info.port,
-                    info.get_property_val_str("path").unwrap_or("/"),
-                )
-            })
-            .flatten();
+        let url = link(&kind, &info, &addresses);
+        let explicit_http = kind.ends_with("._tcp")
+            && web_scheme(&kind, info.get_property_val_str("scheme"), false) == Some("http");
         let txt = info
             .txt_properties
             .iter()
@@ -96,14 +100,16 @@ impl From<ResolvedService> for Service {
             port: info.port,
             txt,
             url,
+            explicit_http,
+            proxy: None,
         }
     }
 }
 
-#[derive(Serialize, Default)]
-struct Snapshot {
-    services: BTreeMap<String, Service>,
-    error: bool,
+#[derive(Clone, Serialize, Default)]
+pub(crate) struct Snapshot {
+    pub(crate) services: BTreeMap<String, Service>,
+    pub(crate) error: bool,
 }
 
 impl Snapshot {
@@ -126,11 +132,11 @@ impl Snapshot {
     }
 }
 
-fn publish(tx: &watch::Sender<String>, snapshot: &Snapshot) {
-    tx.send_replace(serde_json::to_string(snapshot).unwrap());
+fn publish(tx: &watch::Sender<Snapshot>, snapshot: &Snapshot) {
+    tx.send_replace(snapshot.clone());
 }
 
-async fn browse(daemon: &ServiceDaemon, tx: &watch::Sender<String>) -> Result<()> {
+async fn browse(daemon: &ServiceDaemon, tx: &watch::Sender<Snapshot>) -> Result<()> {
     let monitor = daemon.monitor()?;
     let mut streams = StreamMap::new();
     streams.insert(META.to_owned(), daemon.browse(META)?.into_stream());
@@ -158,8 +164,8 @@ async fn browse(daemon: &ServiceDaemon, tx: &watch::Sender<String>) -> Result<()
     }
 }
 
-pub fn start() -> watch::Receiver<String> {
-    let (tx, rx) = watch::channel(serde_json::to_string(&Snapshot::default()).unwrap());
+pub fn start() -> watch::Receiver<Snapshot> {
+    let (tx, rx) = watch::channel(Snapshot::default());
     tokio::spawn(async move {
         loop {
             let result = match ServiceDaemon::new() {
@@ -186,6 +192,50 @@ pub fn start() -> watch::Receiver<String> {
     rx
 }
 
+#[cfg(test)]
+fn advertised_url(kind: &str, txt: &[(&str, &str)]) -> Option<String> {
+    let info = mdns_sd::ServiceInfo::new(
+        &format!("{kind}.local."),
+        "Example",
+        "box.local.",
+        "192.168.1.20",
+        8090,
+        txt,
+    )
+    .unwrap();
+    Service::from(info.as_resolved_service()).url
+}
+
+#[test]
+fn web_navigation_uses_type_then_scheme_then_path() {
+    let custom = "_example._tcp";
+    let http = Some("http://192.168.1.20:8090/");
+    let https = Some("https://box.local:8090/");
+    assert_eq!(
+        advertised_url("_http._tcp", &[("scheme", "https")]).as_deref(),
+        http
+    );
+    assert_eq!(
+        advertised_url("_https._tcp", &[("scheme", "http")]).as_deref(),
+        https
+    );
+    assert_eq!(
+        advertised_url("_ethercatmaster._tcp", &[("scheme", "http"), ("path", "/")]).as_deref(),
+        http
+    );
+    assert_eq!(
+        advertised_url(custom, &[("scheme", "HTTPS")]).as_deref(),
+        https
+    );
+    assert_eq!(
+        advertised_url(custom, &[("path", "/ui?q=1")]).as_deref(),
+        Some("http://192.168.1.20:8090/ui?q=1")
+    );
+    assert!(advertised_url(custom, &[("scheme", "ftp"), ("path", "/")]).is_none());
+    assert!(advertised_url("_vault._tcp", &[]).is_none());
+    assert!(advertised_url("_ssh._tcp", &[]).is_none());
+}
+
 #[test]
 fn navigation_preserves_authority() {
     for path in [
@@ -195,15 +245,11 @@ fn navigation_preserves_authority() {
         "javascript:alert(1)",
     ] {
         assert_eq!(
-            link("_vault._tcp", "box.local", 8090, path).as_deref(),
-            Some("http://box.local:8090/")
+            advertised_url("_example._tcp", &[("scheme", "https"), ("path", path)]).as_deref(),
+            Some("https://box.local:8090/")
         );
+        assert!(advertised_url("_example._tcp", &[("path", path)]).is_none());
     }
-    assert_eq!(
-        link("_https._tcp", "box.local", 443, "/ui?q=1").as_deref(),
-        Some("https://box.local/ui?q=1")
-    );
-    assert!(link("_ssh._tcp", "box.local", 22, "/").is_none());
 }
 
 #[test]

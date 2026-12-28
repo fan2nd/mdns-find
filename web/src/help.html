@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>应用接入规则 · MdnsFind</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/icon.svg">
+</head>
+<body style="margin:0">
+<main class="guide">
+<header><a href="/">← 局域网服务</a><span>MdnsFind</span></header>
+<section>
+<h1>应用接入规则</h1>
+<p>在运行 MdnsFind 的机器上发布一个独立的 <code>.local</code> 主机名。通过校验后，局域网用户可以直接用该域名访问网页，无需输入端口。</p>
+<h2>01　发布 mDNS 服务</h2>
+<p>以下是一个示例。应用从实际监听器读取端口，从可用局域网接口获取地址。服务实例名用于列表展示，浏览器使用 SRV 记录中的目标主机名。</p>
+<pre>实例名       Example
+服务类型     _example._tcp.local.
+SRV 目标     example.local.
+SRV 端口     应用当前监听端口
+A / AAAA     本机可用的局域网地址
+TXT          scheme=http
+TXT          path=/ui/</pre>
+<p>用户打开 <code>http://example.local/</code> 时请求原样到达后端的 <code>/</code>。列表里的“打开”使用 <code>http://example.local/ui/</code>。根路径也应由应用自行处理。</p>
+<ul>
+<li>使用标准 <code>_http._tcp.local.</code> 或自定义 TCP 类型并声明 <code>scheme=http</code>。标准类型优先。<code>path</code> 可选，须为站内路径，默认 <code>/</code>。</li>
+<li>每个应用使用独立、稳定的域名，避开系统主机名和其他实例。发布方负责名称探测、冲突处理、重新公告和退出撤销。端口改变时同步更新 SRV。</li>
+<li>只声明 <code>path</code> 的旧服务、HTTPS 服务及其他设备的网页仍按原规则直连。MdnsFind 不替应用发布域名，也不转发 443 上的请求。</li>
+</ul>
+<h2>02　准备 HTTP 与 WebSocket</h2>
+<p>应用须监听非回环局域网地址。不能使用 MdnsFind 占用的 80 或 443。域名解析、监听进程和实际接收连接的进程必须一致。使用可信隔离网络，自动绑定不提供登录认证。</p>
+<ul>
+<li>允许自己的外部 Host，例如 <code>example.local</code>。按同源规则校验浏览器的 Origin，例如 <code>http://example.local</code>。页面资源、API 和跳转使用相对地址，避免写入后端端口。</li>
+<li>WebSocket 使用当前页面的主机名和原始路径，例如 <code>ws://example.local/ws</code>。后端的 CSP 需允许该来源。代理透传文本、二进制和关闭消息，不重试请求，不代发心跳。</li>
+<li>代理保留 Host 和 Origin，清理客户端提交的转发身份头。后端必须把代理访问视为远程访问，不得按同机来源授予本机权限。断开连接或心跳超时时由后端释放控制权并执行安全保护。</li>
+</ul>
+<h2>03　检查访问问题</h2>
+<p>展开首页的服务行，核对主机名、地址、端口、TXT 和代理状态。“已绑定”只说明路由已建立，应用仍可能拒绝请求。</p>
+<dl>
+<dt>域名无法解析</dt><dd>检查应用是否正在发布该主机名、客户端是否支持 mDNS，以及网络能否传递组播。域名消失时浏览器可能无法连接到代理。</dd>
+<dt>400 / 421</dt><dd>核对 Host 格式与服务主机名。未知域名不会回退到其他应用。</dd>
+<dt>403</dt><dd>检查后端对无端口 Host、Origin 和访问权限的校验。实时页面还要检查 CSP 和 WebSocket 握手。</dd>
+<dt>502 / 503</dt><dd>检查后端连接、公告是否过期、域名冲突、监听地址及进程归属。应用重启时先撤销旧记录，再发布新记录。不要重复提交状态不明的控制请求。</dd>
+</dl>
+</section>
+</main>
+</body></html>

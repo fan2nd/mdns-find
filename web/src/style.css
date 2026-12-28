@@ -52,3 +52,23 @@ dd {margin:0;white-space:pre-wrap;font-size:14px}
   button {grid-column:4;grid-row:1/4}
   dl {padding:14px;gap:8px 12px}
 }
+
+.header-tools {display:flex;align-items:center;gap:22px}
+.header-tools a {font-size:15px}
+.guide {max-width:840px;margin-block:24px 60px;color:#354960}
+.guide header {margin-bottom:16px;color:#657891}
+.guide section {padding:clamp(20px,4vw,44px);line-height:1.85;overflow-wrap:anywhere}
+.guide h1,.guide h2 {color:#12284b}
+.guide h2 {margin:32px 0 8px;font-size:20px}
+.guide pre {font:14px/1.9 ui-monospace,monospace;background:#eff5fc;padding:18px;border-radius:8px;white-space:pre-wrap}
+.guide code {color:#1856ac}
+.guide ul {padding-left:1.3em}
+.guide li {margin:10px 0}
+.guide dl {padding:18px;grid-template-columns:minmax(80px,auto) 1fr;border-radius:8px}
+.guide dd {font:inherit}
+.guide dt {font-weight:600}
+@media(max-width:600px){
+  .header-tools {gap:10px}
+  .header-tools a {font-size:13px;white-space:nowrap}
+  .guide dl {grid-template-columns:1fr}
+}

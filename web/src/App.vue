@@ -10,6 +10,7 @@ interface Service {
   port: number
   txt: string[]
   url: string | null
+  proxy: string | null
 }
 interface Snapshot { services: Record<string, Service>, error: boolean }
 
@@ -39,7 +40,10 @@ function toggle(id: string) {
       <path d="M6 28 20 9 34 28" stroke-width="3"/>
       <circle cx="20" cy="9" r="6"/><circle cx="6" cy="28" r="5"/><circle cx="34" cy="28" r="5"/>
     </svg>局域网服务</h1>
-    <span role="status" :class="{ pending: status }">{{ status || services.length + ' 个服务' }}</span>
+    <div class="header-tools">
+      <span role="status" :class="{ pending: status }">{{ status || services.length + ' 个服务' }}</span>
+      <a href="/help">帮助</a>
+    </div>
   </header>
   <section aria-label="服务列表">
     <div class="grid labels"><span>服务名称</span><span>服务类型</span><span>IP 地址</span><span>端口</span></div>
@@ -57,6 +61,7 @@ function toggle(id: string) {
         </button>
       </div>
       <dl v-if="expanded.has(id)">
+        <dt>代理状态</dt><dd>{{ service.proxy || "未代理" }}</dd>
         <dt>主机名</dt><dd>{{ service.host }}</dd>
         <dt>IP 地址</dt><dd>{{ service.addresses.join(' · ') }}</dd>
         <dt>TXT</dt><dd><div v-for="(txt,i) in service.txt" :key="i">{{ txt }}</div>{{ service.txt.length ? '' : '—' }}</dd>
