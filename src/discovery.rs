@@ -74,12 +74,7 @@ impl From<ResolvedService> for Service {
     fn from(info: ResolvedService) -> Self {
         let kind = info.ty_domain.to_ascii_lowercase();
         let kind = kind.trim_end_matches(".local.").to_string();
-        let name = info
-            .fullname
-            .strip_suffix(&info.ty_domain)
-            .unwrap_or(&info.fullname)
-            .trim_end_matches('.')
-            .to_string();
+        let name = mdns_sd::instance_name_unescaped(&info.fullname);
         let unique: BTreeSet<_> = info.addresses.iter().map(|a| a.to_ip_addr()).collect();
         let mut addresses: Vec<_> = unique.into_iter().collect();
         addresses.sort_by_key(|ip| (ip.is_loopback() || ip.is_unspecified(), ip.is_ipv6()));
@@ -257,7 +252,7 @@ fn live_catalog_handles_local_addresses_and_withdrawal() {
     let resolve = |kind: &str, port, ips: &str| {
         let info = mdns_sd::ServiceInfo::new(
             kind,
-            "Example",
+            r"Example.1\office",
             "box.local.",
             ips,
             port,
@@ -268,11 +263,12 @@ fn live_catalog_handles_local_addresses_and_withdrawal() {
     };
     let mut state = Snapshot::default();
     let http = "_http._tcp.local.";
-    let id = "example._http._tcp.local.";
+    let id = r"example\.1\\office._http._tcp.local.";
     let ips = "127.0.0.1,192.168.1.20,::1,192.168.1.20";
     assert!(state.update(resolve(http, 8080, ips)));
     assert!(!state.update(resolve(http, 8080, ips)));
     let row = &state.services[id];
+    assert_eq!(row.name, r"Example.1\office");
     assert_eq!(row.addresses.len(), 3);
     assert_eq!(row.addresses[0].to_string(), "192.168.1.20");
     assert_eq!(row.url.as_deref(), Some("http://192.168.1.20:8080/home"));
