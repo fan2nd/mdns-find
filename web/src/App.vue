@@ -2,7 +2,15 @@
 import { ref, onUnmounted } from 'vue'
 import ServiceIcon from './ServiceIcon.vue'
 
+const columns = {
+  ip: 'IP＋端口',
+  application: '应用域名＋端口',
+  machine: '主机名＋端口',
+  proxy: '无端口域名',
+} as const
+
 interface Service {
+  links: Record<keyof typeof columns, string | null>
   name: string
   kind: string
   host: string
@@ -12,6 +20,7 @@ interface Service {
   url: string | null
   proxy: string | null
 }
+function authority(url: string) { return new URL(url).host }
 interface Snapshot { services: Record<string, Service>, error: boolean }
 
 const services = ref<[string,Service][]>([])
@@ -46,16 +55,22 @@ function toggle(id: string) {
     </div>
   </header>
   <section aria-label="服务列表">
-    <div class="grid labels"><span>服务名称</span><span>服务类型</span><span>IP 地址</span><span>端口</span></div>
+    <div class="grid labels"><span>服务名称</span><span>服务类型</span><span v-for="label in columns" :key="label">{{ label }}</span></div>
     <article v-for="[id, service] in services" :key="id">
       <div class="grid row" @click="toggle(id)">
         <strong><ServiceIcon :kind="service.kind"/><bdi>{{ service.name }}</bdi></strong>
         <code class="kind">{{ service.kind }}</code>
-        <code class="ip">{{ service.addresses[0] || '—' }}</code>
-        <code class="port">{{ service.port }}</code>
-        <a v-if="service.url" :href="service.url" :title="service.url" target="_blank" rel="noopener noreferrer" @click.stop>打开
-          <svg viewBox="0 0 20 20"><path d="M4 16 16 4M5 4h11v11"/></svg>
-        </a>
+        <div v-for="(label, key) in columns" :key="key" class="entry" :class="{ missing: !service.links[key] && key !== 'ip' }">
+          <span>{{ label }}</span>
+          <a v-if="service.links[key]" :href="service.links[key]" :title="service.links[key]"
+             :aria-label="service.name + ' ' + label + ' ' + service.links[key]"
+             target="_blank" rel="noopener noreferrer" @click.stop>
+            <bdi>{{ authority(service.links[key]) }}</bdi>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg>
+          </a>
+          <code v-else-if="key === 'ip'">{{ service.addresses[0]?.includes(':') ? '[' + service.addresses[0] + ']' : service.addresses[0] || '—' }}:{{ service.port }}</code>
+          <template v-else>—</template>
+        </div>
         <button :aria-label="service.name + ' 详情'" :aria-expanded="expanded.has(id)" @click.stop="toggle(id)">
           <svg viewBox="0 0 20 20"><path d="m4 7 6 6 6-6"/></svg>
         </button>

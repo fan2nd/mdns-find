@@ -12,6 +12,14 @@ use url::Url;
 
 const META: &str = "_services._dns-sd._udp.local.";
 
+#[derive(Clone, Default, Serialize, PartialEq)]
+pub(crate) struct Links {
+    pub ip: Option<String>,
+    pub application: Option<String>,
+    pub machine: Option<String>,
+    pub proxy: Option<String>,
+}
+
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct Service {
     name: String,
@@ -20,6 +28,7 @@ pub(crate) struct Service {
     pub(crate) addresses: Vec<IpAddr>,
     pub(crate) port: u16,
     txt: Vec<String>,
+    pub(crate) links: Links,
     pub(crate) url: Option<String>,
     #[serde(skip)]
     pub(crate) explicit_http: bool,
@@ -94,6 +103,7 @@ impl From<ResolvedService> for Service {
             addresses,
             port: info.port,
             txt,
+            links: Links::default(),
             url,
             explicit_http,
             proxy: None,

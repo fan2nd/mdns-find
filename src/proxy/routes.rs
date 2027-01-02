@@ -52,6 +52,7 @@ pub(super) fn domain(name: &str) -> bool {
 
 #[derive(Default)]
 struct Machine {
+    local_name: Option<String>,
     names: HashSet<String>,
     ips: HashSet<IpAddr>,
     sockets: Sockets,
@@ -60,12 +61,15 @@ struct Machine {
 impl Machine {
     fn read() -> Self {
         let mut names = HashSet::from(["localhost".into(), "127.0.0.1".into(), "::1".into()]);
+        let mut local_name = None;
         if let Ok(host) = hostname::get() {
             let host = host
                 .to_string_lossy()
                 .trim_end_matches('.')
                 .to_ascii_lowercase();
-            names.insert(format!("{}.local", host.split('.').next().unwrap()));
+            let name = format!("{}.local", host.split('.').next().unwrap());
+            names.insert(name.clone());
+            local_name = Some(name);
             names.insert(host);
         }
         #[cfg(target_os = "macos")]
@@ -74,12 +78,14 @@ impl Machine {
             .output()
             && output.status.success()
         {
-            names.insert(format!(
+            let name = format!(
                 "{}.local",
                 String::from_utf8_lossy(&output.stdout)
                     .trim()
                     .to_ascii_lowercase()
-            ));
+            );
+            names.insert(name.clone());
+            local_name = Some(name);
         }
         let mut ips = HashSet::new();
         if let Ok(interfaces) = if_addrs::get_if_addrs() {
@@ -91,6 +97,7 @@ impl Machine {
             }
         }
         Self {
+            local_name: local_name.filter(|name| domain(name)),
             names,
             ips,
             sockets: Sockets::read(None).unwrap_or_default(),
@@ -115,6 +122,44 @@ impl Machine {
             }
         }
         candidate.ok_or("未确认本机监听进程")
+    }
+}
+
+// Build alternatives only after route validation. A rejected route must stay disabled.
+fn navigation(s: &mut Service, local_name: Option<&str>) {
+    let Some(mut url) = s.url.as_deref().and_then(|v| Url::parse(v).ok()) else {
+        return;
+    };
+    if url.scheme() == "https" {
+        // Keep the certificate hostname.
+        s.links.application = s.url.clone();
+        return;
+    }
+    if s.proxy.is_some() {
+        s.links.proxy = s.url.clone();
+    }
+    if url.set_port(Some(s.port)).is_err() {
+        return;
+    }
+    if let Some(ip) = s.addresses.iter().copied().find(|ip| usable(*ip))
+        && url.set_ip_host(ip).is_ok()
+    {
+        s.links.ip = Some(url.to_string());
+    }
+    if domain(&s.host)
+        && s.host.to_ascii_lowercase().ends_with(".local")
+        && url.set_host(Some(&s.host)).is_ok()
+    {
+        s.links.application = Some(url.to_string());
+    }
+    if s.links.proxy.is_some()
+        && let Some(name) = local_name
+        && url.set_host(Some(name)).is_ok()
+    {
+        s.links.machine = Some(url.into());
+    }
+    if s.links.ip.is_none() && s.links.application.is_none() && s.links.proxy.is_none() {
+        s.links.application = s.url.clone();
     }
 }
 
@@ -194,6 +239,9 @@ impl Registry {
                 }
             });
         }
+        for service in snapshot.services.values_mut() {
+            navigation(service, machine.local_name.as_deref());
+        }
         for host in &self.known {
             routes.entry(host.clone()).or_insert(None);
         }
@@ -254,6 +302,7 @@ mod tests {
             })
         }
         Machine {
+            local_name: Some("test.local".into()),
             names: HashSet::from(["test.local".into()]),
             ips: HashSet::from(["192.168.1.1".parse().unwrap()]),
             sockets,
@@ -280,6 +329,19 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&dir.json).unwrap()["services"]["a"]["url"],
             "http://box.local/ui?q=42"
         );
+        let links = |dir: &Directory| {
+            serde_json::from_str::<serde_json::Value>(&dir.json).unwrap()["services"]["a"]["links"]
+                .clone()
+        };
+        assert_eq!(
+            links(&dir),
+            serde_json::json!({
+                "ip": "http://192.168.1.1:3000/ui?q=42",
+                "application": "http://box.local:3000/ui?q=42",
+                "machine": "http://test.local:3000/ui?q=42",
+                "proxy": "http://box.local/ui?q=42"
+            })
+        );
         assert_eq!(dir.destination("no.local"), Destination::Unknown);
         assert_eq!(dir.destination("test.local"), Destination::Home);
         assert_eq!(
@@ -291,9 +353,17 @@ mod tests {
             build(&mut registry, &data, 3100).destination("box.local"),
             Destination::Offline
         );
+        assert!(
+            links(&build(&mut registry, &data, 3100))
+                .as_object()
+                .unwrap()
+                .values()
+                .all(|v| v.is_null())
+        );
         data.services.remove("b");
         data.services.insert("a".into(), make(4000));
         let dir = build(&mut registry, &data, 3100);
+        assert_eq!(links(&dir)["machine"], "http://test.local:4000/ui?q=42");
         assert!(
             matches!(dir.destination("box.local"),Destination::Proxy(t) if t.address.port()==4000)
         );
@@ -307,6 +377,40 @@ mod tests {
             matches!(build(&mut registry,&data,3101).destination("box.local"),Destination::Proxy(t) if t.pid==3101)
         );
     }
+    #[test]
+    fn remote_services_keep_direct_links_without_machine_aliases() {
+        let mut data = Snapshot::default();
+        for scheme in ["http", "https"] {
+            data.services.insert(
+                scheme.into(),
+                service(
+                    "remote.local.",
+                    "192.168.1.42",
+                    3000,
+                    &[("scheme", scheme), ("path", "/ui/")],
+                ),
+            );
+        }
+        let dir = Registry::default().build(data, machine(3100));
+        let json: serde_json::Value = serde_json::from_str(&dir.json).unwrap();
+        let services = &json["services"];
+        assert_eq!(
+            services["http"]["links"],
+            serde_json::json!({
+                "ip": "http://192.168.1.42:3000/ui/",
+                "application": "http://remote.local:3000/ui/",
+                "machine": null, "proxy": null
+            })
+        );
+        assert_eq!(
+            services["https"]["links"],
+            serde_json::json!({
+                "ip": null, "application": "https://remote.local:3000/ui/",
+                "machine": null, "proxy": null
+            })
+        );
+    }
+
     #[test]
     fn reject_invalid_targets_and_keep_legacy_direct() {
         for (ip, port, scheme) in [
