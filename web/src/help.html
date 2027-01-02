@@ -17,11 +17,11 @@
 <p>一条公告可以提供多个链接。电脑不支持 <code>.local</code> 时，用服务器的局域网 IP 打开导航页，再选“IP＋端口”。下列地址仅为示例，实际地址和端口以首页为准。</p>
 <ul>
 <li><b>IP＋端口</b>　<code>http://192.168.1.20:8080/</code>，无需域名解析，直接访问应用。</li>
-<li><b>应用域名＋端口</b>　<code>http://example.local:8080/</code>，应用域名可解析但无法使用代理时选用。</li>
 <li><b>主机名＋端口</b>　<code>http://macmini.local:8080/</code>，能解析服务器主机名时可直接连接同机应用。</li>
+<li><b>应用域名＋端口</b>　<code>http://example.local:8080/</code>，应用域名可解析但无法使用代理时选用。</li>
 <li><b>无端口域名</b>　<code>http://example.local/</code>，通过 MdnsFind 的 HTTP 代理访问。</li>
 </ul>
-<p>后两种入口仅对已绑定的本机应用显示。HTTPS 直连保留证书对应的域名。应用应明确允许支持的直连地址及端口，按实际来源校验 Host 和 Origin。</p>
+<p>“主机名＋端口”和“无端口域名”仅对已绑定的本机应用显示。HTTPS 直连保留证书对应的域名。应用应明确允许支持的直连地址及端口，按实际来源校验 Host 和 Origin。</p>
 <h2>01　发布 mDNS 服务</h2>
 <p><strong>每个应用实例只为同一个 Web 入口发布一条 DNS-SD 服务公告。</strong>使用应用专属的 TCP 服务类型和稳定的主机名，通过 TXT 声明网页入口。不要为同一入口再发布 <code>_http._tcp.local.</code>，否则导航页会显示两行。</p>
 <pre>实例名       Example

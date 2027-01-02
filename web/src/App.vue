@@ -4,8 +4,8 @@ import ServiceIcon from './ServiceIcon.vue'
 
 const columns = {
   ip: 'IP＋端口',
-  application: '应用域名＋端口',
   machine: '主机名＋端口',
+  application: '应用域名＋端口',
   proxy: '无端口域名',
 } as const
 
